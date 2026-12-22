@@ -1056,10 +1056,18 @@
             const imgExt = /\.(jpg|jpeg|png|gif|webp|heic|heif)$/i;
             const vidExt = /\.(mp4|mov|avi|m4v|webm|3gp|mkv)$/i;
             const direct = (node.contents || []).filter(f => !f.isfolder && (imgExt.test(f.name) || vidExt.test(f.name)));
-            if (direct.length) return direct.map(f => ({ ...f, isVideo: vidExt.test(f.name) }));
             const sub = [];
             for (const c of (node.contents || [])) if (c.isfolder) sub.push(...collectMedia(c));
-            return sub;
+            const all = direct.map(f => ({ ...f, isVideo: vidExt.test(f.name) })).concat(sub);
+            // アプリからの投稿はサブフォルダ、pCloudへ直接入れた分は直下に入る。混在時はファイル名順にまとめる
+            if (direct.length && sub.length) all.sort((x, y) => x.name.localeCompare(y.name, 'ja', { numeric: true }));
+            // 中身がまったく同じファイルは1つだけ表示
+            const seen = new Set();
+            return all.filter(f => {
+                if (!f.hash) return true;
+                const key = `${f.hash}_${f.size}`;
+                return !seen.has(key) && seen.add(key);
+            });
         }
         async function loadAlbumData(ev) {
             const id = ev.ID;
