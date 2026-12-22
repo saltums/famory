@@ -104,6 +104,18 @@
         #quick-picks::-webkit-scrollbar { display: none; }
         .count-badge { position: absolute; right: 8px; bottom: 8px; background: rgba(0,0,0,.55); color: white; font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; }
 
+        /* アルバムの写真一覧（LINEアルバム風） */
+        #album-page { display: none; flex-direction: column; }
+        #album-page.ap-open { display: flex; }
+        #ap-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; }
+        @media (min-width: 640px) { #ap-grid { grid-template-columns: repeat(5, 1fr); } }
+        .ap-cell { position: relative; aspect-ratio: 1; overflow: hidden; background: #e2e8f0; }
+        .ap-cell:active { opacity: .7; }
+        .ap-cell img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+        .ap-video { background: #475569; }
+        .ap-play { position: absolute; right: 6px; bottom: 6px; width: 24px; height: 24px; border-radius: 50%; background: rgba(0,0,0,.6); color: white; font-size: 11px; display: flex; align-items: center; justify-content: center; }
+        .ap-new { position: absolute; top: 6px; left: 6px; width: 12px; height: 12px; border-radius: 50%; background: #f43f5e; border: 2px solid white; }
+
         /* Lightbox */
         #lightbox { display: none; flex-direction: column; }
         #lightbox.lb-open { display: flex; }
@@ -332,6 +344,23 @@
         </div>
     </div>
 
+
+    <!-- Album Page (写真の一覧) -->
+    <div id="album-page" class="fixed inset-0 bg-white z-[90]">
+        <div class="border-b border-slate-100">
+            <div class="max-w-4xl mx-auto flex items-center gap-2 px-2 py-2">
+                <button onclick="closeAlbum()" aria-label="もどる" class="flex-shrink-0 w-12 h-12 text-3xl leading-none text-slate-500">〈</button>
+                <div class="flex-1 min-w-0">
+                    <h2 id="ap-title" class="text-lg font-bold text-slate-800 truncate"></h2>
+                    <p id="ap-sub" class="text-sm text-slate-400"></p>
+                </div>
+                <button id="ap-add" class="flex-shrink-0 brand-gradient text-white px-4 py-2 rounded-2xl text-sm font-bold shadow-md">📸 追加</button>
+            </div>
+        </div>
+        <div id="ap-scroll" class="flex-1 overflow-y-auto overscroll-contain">
+            <div id="ap-grid" class="max-w-4xl mx-auto"></div>
+        </div>
+    </div>
 
     <!-- Lightbox (写真・動画ビューア) -->
     <div id="lightbox" class="fixed inset-0 bg-black z-[300]">
@@ -642,7 +671,7 @@
             const hasLink = !!e.pCloudURL;
             const canAdd = !!e.pCloudUploadURL || IS_ADMIN;
             return `<article class="glass-card overflow-hidden">
-                <button ${hasLink ? `onclick="openViewer('${id}')"` : 'disabled'} id="cv-${id}"
+                <button ${hasLink ? `onclick="openAlbum('${id}')"` : 'disabled'} id="cv-${id}"
                     class="cover relative w-full aspect-[4/3] bg-slate-100">
                     <span class="text-4xl opacity-30">📷</span>
                 </button>
@@ -735,7 +764,7 @@
                         const media = p.isVideo
                             ? `<img src="${thumbUrl(d.code, p.fileid, '300x300')}" loading="lazy" onerror="this.style.visibility='hidden'"><span class="absolute inset-0 flex items-center justify-center text-white text-3xl drop-shadow">▶</span>`
                             : `<img src="${thumbUrl(d.code, p.fileid, '300x300')}" loading="lazy" onerror="this.style.visibility='hidden'">`;
-                        return `<button onclick="openViewer('${id}', ${i})" class="cover relative aspect-square rounded-xl bg-slate-100">${media}${isNew}${more}</button>`;
+                        return `<button onclick="${more ? `openAlbum('${id}')` : `openViewer('${id}', ${i})`}" class="cover relative aspect-square rounded-xl bg-slate-100">${media}${isNew}${more}</button>`;
                     }).join('');
                     return `<section class="glass-card p-4">
                         <div class="flex items-start justify-between gap-2 mb-3">
@@ -1080,7 +1109,7 @@
             const sheet = document.getElementById('upload-sheet');
             sheet.classList.add('hidden');
             sheet.classList.remove('flex');
-            if (view && upEvent) { render(); openViewer(upEvent.ID); }
+            if (view && upEvent) { render(); openAlbum(upEvent.ID); }
         }
         function uploadOne(code, file, onProgress) {
             return new Promise(resolve => {
@@ -1122,6 +1151,59 @@
             upShow('done');
         }
 
+        // ===== 端末の「戻る」で 1枚表示 → 一覧 → 元の画面 と1つずつ閉じる =====
+        let skipPop = 0;
+        const isOpen = (id, cls) => document.getElementById(id).classList.contains(cls);
+        function pushLayer() { history.pushState({ layer: true }, ''); }
+        function popLayer() { skipPop++; history.back(); }
+        window.addEventListener('popstate', () => {
+            if (skipPop) { skipPop--; return; }
+            if (isOpen('lightbox', 'lb-open')) hideLightbox();
+            else if (isOpen('album-page', 'ap-open')) {
+                if (!isOpen('upload-sheet', 'hidden')) { pushLayer(); closeUploader(); }
+                else hideAlbum();
+            }
+        });
+
+        // ===== アルバムの写真一覧 =====
+        async function openAlbum(id) {
+            const ev = evById(id);
+            if (!ev) return;
+            setWait(true);
+            const data = await loadAlbumData(ev);
+            setWait(false);
+            const canAdd = !!ev.pCloudUploadURL || IS_ADMIN;
+            if (!data.photos.length) {
+                if (canAdd && confirm('まだ写真がありません。写真を追加しますか？')) addPhotos(id);
+                return;
+            }
+            document.getElementById('ap-title').textContent = ev.タイトル || '';
+            document.getElementById('ap-sub').textContent = `${ev.日付.slice(0, 4)}年${fmtDate(ev.日付)}・${data.photos.length}件`;
+            const add = document.getElementById('ap-add');
+            add.classList.toggle('hidden', !canAdd);
+            add.onclick = () => addPhotos(id);
+            document.getElementById('ap-grid').innerHTML = data.photos.map((p, i) =>
+                `<button onclick="openViewer('${esc(id)}', ${i})" aria-label="${i + 1}件目をひらく" class="ap-cell${p.isVideo ? ' ap-video' : ''}">
+                    <img src="${thumbUrl(data.code, p.fileid, '300x300')}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
+                    ${p.isVideo ? '<span class="ap-play">▶</span>' : ''}${photoTime(p) > PREV_SEEN ? '<span class="ap-new"></span>' : ''}
+                </button>`).join('');
+            if (!isOpen('album-page', 'ap-open')) {
+                document.getElementById('album-page').classList.add('ap-open');
+                document.body.style.overflow = 'hidden';
+                pushLayer();
+            }
+            document.getElementById('ap-scroll').scrollTop = 0;
+        }
+        function hideAlbum() {
+            document.getElementById('album-page').classList.remove('ap-open');
+            document.body.style.overflow = '';
+        }
+        function closeAlbum() {
+            if (!isOpen('album-page', 'ap-open')) return;
+            hideAlbum();
+            popLayer();
+        }
+
         // ===== ビューア（写真・動画をその場で表示） =====
         let lbPhotos = [], lbCode = '', lbIndex = 0, lbEvent = null;
 
@@ -1137,6 +1219,7 @@
             }
             lbPhotos = data.photos; lbCode = data.code; lbIndex = start; lbEvent = ev;
             document.getElementById('lb-title').textContent = ev.タイトル || '';
+            if (!isOpen('lightbox', 'lb-open')) pushLayer();
             document.getElementById('lightbox').classList.add('lb-open');
             renderStrip();
             updateLb();
@@ -1189,6 +1272,14 @@
         function lbPrev() { if (lbIndex > 0) { lbIndex--; updateLb(); } }
         function lbNext() { if (lbIndex < lbPhotos.length - 1) { lbIndex++; updateLb(); } }
         function closeLightbox() {
+            if (!isOpen('lightbox', 'lb-open')) return;
+            hideLightbox();
+            popLayer();
+        }
+        function hideLightbox() {
+            // 一覧に戻ったとき、最後に見ていた写真が見える位置にする
+            const cell = document.getElementById('ap-grid').children[lbIndex];
+            if (cell && isOpen('album-page', 'ap-open')) cell.scrollIntoView({ block: 'nearest' });
             document.getElementById('lightbox').classList.remove('lb-open');
             const vid = document.getElementById('lb-video');
             vid.pause();
@@ -1208,7 +1299,10 @@
             }, { passive: true });
         }
         document.addEventListener('keydown', e => {
-            if (!document.getElementById('lightbox').classList.contains('lb-open')) return;
+            if (!isOpen('lightbox', 'lb-open')) {
+                if (e.key === 'Escape' && isOpen('upload-sheet', 'hidden')) closeAlbum();
+                return;
+            }
             if (e.key === 'ArrowLeft') lbPrev();
             else if (e.key === 'ArrowRight') lbNext();
             else if (e.key === 'Escape') closeLightbox();
