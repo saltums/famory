@@ -112,6 +112,8 @@
         .ap-cell { position: relative; aspect-ratio: 1; overflow: hidden; background: #e2e8f0; }
         .ap-cell:active { opacity: .7; }
         .ap-cell img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+        /* 最後に見た写真の枠（写真の色に埋もれないよう白フチ付き） */
+        .ap-cell.ap-last::after { content: ''; position: absolute; inset: 0; border: 5px solid #3b82f6; box-shadow: inset 0 0 0 2px white; pointer-events: none; }
         .ap-video { background: #475569; }
         .ap-play { position: absolute; right: 6px; bottom: 6px; width: 24px; height: 24px; border-radius: 50%; background: rgba(0,0,0,.6); color: white; font-size: 11px; display: flex; align-items: center; justify-content: center; }
         .ap-new { position: absolute; top: 6px; left: 6px; width: 12px; height: 12px; border-radius: 50%; background: #f43f5e; border: 2px solid white; }
@@ -1174,6 +1176,15 @@
         });
 
         // ===== アルバムの写真一覧 =====
+        const lastViewed = {};   // アルバムID → 最後に見た写真の fileid
+        let apId = null;
+        function markLast() {
+            const data = photosData[apId];
+            const i = data ? data.photos.findIndex(p => p.fileid === lastViewed[apId]) : -1;
+            const cells = document.getElementById('ap-grid').children;
+            Array.from(cells).forEach((c, k) => c.classList.toggle('ap-last', k === i));
+            return cells[i];
+        }
         async function openAlbum(id) {
             const ev = evById(id);
             if (!ev) return;
@@ -1195,12 +1206,15 @@
                     <img src="${thumbUrl(data.code, p.fileid, '300x300')}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
                     ${p.isVideo ? '<span class="ap-play">▶</span>' : ''}${photoTime(p) > PREV_SEEN ? '<span class="ap-new"></span>' : ''}
                 </button>`).join('');
+            apId = id;
+            const last = markLast();
             if (!isOpen('album-page', 'ap-open')) {
                 document.getElementById('album-page').classList.add('ap-open');
                 document.body.style.overflow = 'hidden';
                 pushLayer();
             }
             document.getElementById('ap-scroll').scrollTop = 0;
+            if (last) last.scrollIntoView({ block: 'nearest' });
         }
         function hideAlbum() {
             document.getElementById('album-page').classList.remove('ap-open');
@@ -1235,6 +1249,7 @@
 
         async function updateLb() {
             const p = lbPhotos[lbIndex];
+            lastViewed[lbEvent.ID] = p.fileid;
             const img = document.getElementById('lb-img');
             const vid = document.getElementById('lb-video');
             const msg = document.getElementById('lb-video-msg');
@@ -1286,8 +1301,7 @@
         }
         function hideLightbox() {
             // 一覧に戻ったとき、最後に見ていた写真が見える位置にする
-            const cell = document.getElementById('ap-grid').children[lbIndex];
-            if (cell && isOpen('album-page', 'ap-open')) cell.scrollIntoView({ block: 'nearest' });
+            if (isOpen('album-page', 'ap-open')) markLast()?.scrollIntoView({ block: 'nearest' });
             document.getElementById('lightbox').classList.remove('lb-open');
             const vid = document.getElementById('lb-video');
             vid.pause();
